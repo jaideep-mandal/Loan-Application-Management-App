@@ -1,0 +1,100 @@
+# POC-01 Loan Application Management
+
+A five-phase AI-readiness POC on synthetic loan data: a FastAPI/SQLite CRUD backend, a Gemini RAG chatbot,
+a tool-using agent, an MCP server with a chat UI, and a LangGraph multi-agent underwriting pipeline.
+The main frontend is React ([frontend/](frontend)); each AI phase also has a Streamlit UI.
+
+| Phase | Package | What it is | UI port |
+|-------|---------|------------|---------|
+| 1 | [backend/](backend), [frontend/](frontend) | REST API, JWT auth, SQLite, structured logs, OpenTelemetry; React UI (3000) and Streamlit CRUD | 8501 |
+| 2 | [rag/](rag) | Gemini + ChromaDB chatbot over the user manual, with an offline mode | 8502 |
+| 3 | [agent/](agent) | Tool-calling agent: live API data + policy search + summarizer | 8503 |
+| 4 | [mcp_server/](mcp_server) | FastMCP server (6 tools), MCP client, session-based chat UI | 8504 |
+| 5 | [multi_agent/](multi_agent) | LangGraph: data collector → risk → compliance → decision | 8505 |
+
+Every AI phase works **without API keys** (offline/rule-based mode) and switches to Gemini when `GOOGLE_API_KEY` is set.
+
+## Quick start
+
+```bash
+make install            # venv, dependencies, and .env from .env.example
+make backend            # terminal 1: API on :8000 (docs at /docs)
+make react              # terminal 2: React UI on :3000 (needs Node 18+)
+make ui                 # Phase 1 Streamlit UI (also: make rag | agent | chat | multi)
+make test               # test suite
+make lint               # ruff
+```
+
+Without `make`: `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt && cp .env.example .env`.
+Then set `JWT_SECRET_KEY` in `.env` (`python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`).
+If Streamlit asks for an email on first run, press Enter.
+
+Phases 3–5 log in to the API with `AGENT_EMAIL` / `AGENT_PASSWORD` from `.env`, so register that user first
+(it needs a `loan_officer`, `manager` or `admin` role to change application status).
+
+## Adding your API keys
+
+1. Edit `.env`:
+   ```
+   GOOGLE_API_KEY=...            # https://aistudio.google.com/apikey
+   LANGCHAIN_API_KEY=...         # https://smith.langchain.com (optional, for traces)
+   LANGCHAIN_TRACING_V2=true
+   ```
+2. Start the backend, then run `make check` (`python scripts/check_setup.py`). It checks the backend login, a real Gemini
+   chat call, a real embedding call, the RAG knowledge base, and the LangSmith key. If Google has retired a model,
+   change `GEMINI_MODEL` / `EMBEDDING_MODEL` and rerun.
+3. Restart the Streamlit apps; the offline banners disappear and Gemini is used. The RAG knowledge base is built
+   automatically on first use when `chroma_db/` is empty (after changing `EMBEDDING_MODEL`, delete `chroma_db/`).
+4. Run the live tests (they skip without keys): `pytest tests -v -rs`.
+
+LangSmith projects: `AI-Readiness-POC-01-P2` … `-P5` (override with `LANGCHAIN_PROJECT_P3`/`P4`/`P5`).
+
+## Configuration
+
+All settings come from `.env` (see [.env.example](.env.example)):
+
+- `DATABASE_URL` defaults to `{project_root}/loan_app.db` (absolute, so there is one database regardless of working
+  directory). Any SQLAlchemy URL works.
+- `API_BASE_URL`, `JWT_SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `LOG_LEVEL`.
+- `GEMINI_MODEL`, `EMBEDDING_MODEL`: configurable because the spec's models (`gemini-2.0-flash`, `text-embedding-004`) are retired.
+
+## Phase notes
+
+**Phase 1.** Endpoints under `/api/v1` (auth, applicants, applications, status, documents, dashboard). Documents are
+metadata only. Status moves forward only: submitted → under_review → approved/rejected → disbursed. Registration creates
+`loan_officer` accounts; replace with controlled role provisioning before any real deployment.
+
+**React frontend.** Vite + React Router + Axios, in `frontend/`: login/register (JWT in localStorage, role read from the token), filterable application list, submission form with client- and server-side validation, detail page with documents and a status timeline (staff can update status), and a dashboard. `VITE_API_BASE_URL` in `frontend/.env` points at the API. The AI chat phases remain in Streamlit.
+
+**Phase 2.** `python -m rag.ingest` rebuilds the vector store. Offline mode serves saved FAQ answers plus live figures
+from the database; type-ahead suggestions and a closed-prompt chooser work online and offline.
+
+**Phase 3.** Five tools (application details, list, dashboard, applicant, policy search); tool output over 2000 characters
+is summarized. Uses `langchain.agents.create_agent` (`AgentExecutor` no longer exists in LangChain 1.x).
+
+**Phase 4.** Tools: `submit_loan_application`, `get_application_details`, `update_application_status`,
+`list_applications_by_filter`, `get_dashboard_summary`, `upload_document_metadata`. Run standalone with
+`python -m mcp_server.mcp_app` (stdio) or `MCP_TRANSPORT=http` (port `MCP_PORT`); point the chat at it with
+`MCP_SERVER_URL`. Offline, submissions and status changes require a yes/no confirmation.
+
+**Phase 5.** Calculations (EMI at 12% p.a., DTI, risk score) and decision rules are deterministic; Gemini only writes the
+risk summary and reasoning. APPROVE needs compliance, score ≥ 60 and an affordable EMI; REJECT is for score < 40 or an
+over-limit amount; otherwise REQUEST_MORE_INFO. The evaluation is read-only. Age is assumed eligible (no date of birth is
+stored). CLI: `python -m multi_agent.main 1`.
+
+## Observability
+
+JSON logs (structlog) carry `poc_id`, `phase`, `associate_id`, `request_id` and, for chat, `session_id`. OpenTelemetry
+spans are named per phase (`rag.*`, `agent.*`, `mcp.tool_invoke`, `chat.message`, `graph.execute`, `supervisor.route`).
+Set `OTEL_CONSOLE_EXPORTER=true` to print spans.
+
+## Testing
+
+```bash
+make test                  # everything runnable without keys
+pytest tests/phase3 -v     # per phase: tests/phase2 … tests/phase5
+```
+
+API-dependent tests skip when the backend is not running; live Gemini/LangSmith tests skip without keys.
+
+`plan.md` holds the original master plan.

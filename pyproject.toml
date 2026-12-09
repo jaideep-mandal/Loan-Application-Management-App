@@ -1,0 +1,21 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = [".venv", "chroma_db"]
+
+[tool.ruff.lint]
+select = ["E9", "F", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# SQLAlchemy relationships use string forward references.
+"backend/app/models/*.py" = ["F821"]
+# FastAPI dependency injection uses calls in default arguments.
+"backend/app/routers/*.py" = ["B008"]
+"backend/app/utils/auth.py" = ["B008"]
+"backend/app/services/*.py" = ["B008"]
