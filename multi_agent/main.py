@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
-from multi_agent.graph import evaluate_loan_application
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from multi_agent.graph import evaluate_loan_application  # noqa: E402
 
 AGENTS = ["data_collector", "risk_assessor", "compliance_checker", "decision_maker"]
 ICONS = {"APPROVE": "✅", "REJECT": "❌", "REQUEST_MORE_INFO": "📄"}

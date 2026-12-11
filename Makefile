@@ -1,6 +1,7 @@
 .PHONY: install check lint test backend react ui rag agent mcp chat multi
 
 PY := .venv/bin
+RUN := PYTHONPATH=.
 PORT_API := 8000
 
 install:
@@ -24,19 +25,19 @@ react:
 	cd frontend && npm install && npm run dev
 
 ui:
-	$(PY)/streamlit run backend/streamlit_crud_app.py --server.port 8501
+	$(RUN) $(PY)/streamlit run backend/streamlit_crud_app.py --server.port 8501
 
 rag:
-	$(PY)/streamlit run rag/chatbot.py --server.port 8502
+	$(RUN) $(PY)/streamlit run rag/chatbot.py --server.port 8502
 
 agent:
-	$(PY)/streamlit run agent/agent_app.py --server.port 8503
+	$(RUN) $(PY)/streamlit run agent/agent_app.py --server.port 8503
 
 chat:
-	$(PY)/streamlit run mcp_server/chat_interface.py --server.port 8504
+	$(RUN) $(PY)/streamlit run mcp_server/chat_interface.py --server.port 8504
 
 multi:
-	$(PY)/streamlit run multi_agent/main.py --server.port 8505
+	$(RUN) $(PY)/streamlit run multi_agent/main.py --server.port 8505
 
 mcp:
 	$(PY)/python -m mcp_server.mcp_app

@@ -64,7 +64,7 @@ All settings come from `.env` (see [.env.example](.env.example)):
 metadata only. Status moves forward only: submitted → under_review → approved/rejected → disbursed. Registration creates
 `loan_officer` accounts; replace with controlled role provisioning before any real deployment.
 
-**React frontend.** Vite + React Router + Axios, in `frontend/`: login/register (JWT in localStorage, role read from the token), filterable application list, submission form with client- and server-side validation, detail page with documents and a status timeline (staff can update status), and a dashboard. `VITE_API_BASE_URL` in `frontend/.env` points at the API. The AI chat phases remain in Streamlit.
+**React frontend ("LoanDesk").** Vite + React Router + Axios, in `frontend/`, with a sidebar shell, light/dark theme (follows the OS, toggle persisted), Inter font and Lucide icons: split-screen login/register (JWT in localStorage, role read from the token), application list with status tabs, search and loan-type filter, submission form with loan-type cards, live EMI estimate and client/server validation, detail page with a progress stepper, documents and status timeline (staff can update status), toast feedback, and a KPI dashboard with a status donut. Responsive down to mobile. `VITE_API_BASE_URL` in `frontend/.env` points at the API. The AI chat phases remain in Streamlit.
 
 **Phase 2.** `python -m rag.ingest` rebuilds the vector store. Offline mode serves saved FAQ answers plus live figures
 from the database; type-ahead suggestions and a closed-prompt chooser work online and offline.

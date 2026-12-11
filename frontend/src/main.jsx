@@ -3,13 +3,19 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App.jsx'
 import { AuthProvider } from './services/auth.jsx'
+import { ToastProvider } from './services/toast.jsx'
+import { applyTheme, getTheme } from './services/theme.js'
 import './index.css'
+
+applyTheme(getTheme())
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
       <AuthProvider>
-        <App />
+        <ToastProvider>
+          <App />
+        </ToastProvider>
       </AuthProvider>
     </BrowserRouter>
   </StrictMode>,
