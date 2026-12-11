@@ -79,6 +79,8 @@ is summarized. Uses `langchain.agents.create_agent` (`AgentExecutor` no longer e
 Chats are kept for as long as the chat server runs, so switching to the React UI and back resumes the same
 conversation (the URL carries `?s=<id>`). Each chat is named from its first message, like Copilot Chat; the sidebar
 lists them, with *New chat*, rename and delete. Stopping the project clears them.
+As you type, the sidebar's *Quick actions* turn into *Suggested prompts*: the closest saved prompts to what you have
+typed (a bare number such as `12` offers the actions for application 12). Click one to send it.
 
 **Phase 5.** Calculations (EMI at 12% p.a., DTI, risk score) and decision rules are deterministic; Gemini only writes the
 risk summary and reasoning. APPROVE needs compliance, score ≥ 60 and an affordable EMI; REJECT is for score < 40 or an

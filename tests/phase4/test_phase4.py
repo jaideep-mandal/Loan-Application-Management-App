@@ -96,6 +96,45 @@ def test_session_store_resumes_and_names_sessions():
     assert store.get(first.id) is None and store.current() is second
 
 
+def test_concurrent_first_loads_share_one_chat():
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    def slow_executor():  # widens the window in which unlocked loads would each create a chat
+        time.sleep(0.05)
+        return ChatExecutor()
+
+    store = chat_interface.SessionStore(executor_factory=slow_executor)
+    with ThreadPoolExecutor(8) as pool:
+        sessions = list(pool.map(lambda _: store.current(), range(8)))
+    assert len(store.list()) == 1 and all(s is sessions[0] for s in sessions)
+
+
+@pytest.mark.parametrize("typed, first", [
+    ("pend", "Show all pending applications"),
+    ("dash", "Give me the dashboard summary"),
+    ("rej", "Show all rejected applications"),         # half-typed last word
+    ("12", "Show details of application 12"),          # bare number: safest action first
+    ("approve 7", "Approve application 7"),
+])
+def test_suggest_prompts_follow_typing(typed, first):
+    assert chat_interface.suggest_prompts(typed)[0] == first
+
+
+def test_suggest_prompts_defaults_and_no_match():
+    assert chat_interface.suggest_prompts("  ") == chat_interface.QUICK_ACTIONS
+    assert chat_interface.suggest_prompts("xqzv") == []
+    assert len(chat_interface.suggest_prompts("application")) == chat_interface.MAX_SUGGESTIONS
+
+
+@pytest.mark.parametrize("prompt", [p for p in chat_interface.PROMPT_BANK
+                                    if not p.startswith(("What documents", "How is EMI"))])
+def test_suggested_prompts_are_understood_offline(prompt):
+    calls = []
+    reply = handle(prompt, ChatState(), lambda name, args: calls.append(name) or {"id": 1, "items": [], "total": 0})
+    assert calls or "Please confirm" in reply   # routed to an MCP tool, or a confirmable submit
+
+
 def test_offline_executor_when_no_key(offline_executor):
     assert not offline_executor.online
 

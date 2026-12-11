@@ -5,11 +5,13 @@ Run from the project root: streamlit run mcp_server/chat_interface.py --server.p
 from __future__ import annotations
 
 import os
+import re
 import sys
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -201,7 +203,7 @@ class SessionStore:
     def __init__(self, executor_factory=None) -> None:
         self._factory = executor_factory or build_executor
         self._sessions: dict[str, ChatSession] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.active_id: str | None = None
 
     def create(self) -> ChatSession:
@@ -213,8 +215,9 @@ class SessionStore:
 
     def new_chat(self) -> ChatSession:
         """Open a fresh chat, reusing an existing empty one instead of piling up blank 'New chat' entries."""
-        session = self._latest_empty() or self.create()
-        self.active_id = session.id
+        with self._lock:
+            session = self._latest_empty() or self.create()
+            self.active_id = session.id
         return session
 
     def get(self, session_id: str | None) -> ChatSession | None:
@@ -222,10 +225,9 @@ class SessionStore:
 
     def current(self, requested_id: str | None = None) -> ChatSession:
         """The requested session if it exists, else the last active one, else a new one."""
-        session = self.get(requested_id) or self.get(self.active_id)
-        if session is None:
-            session = self._latest_empty() or self.create()
-        self.active_id = session.id
+        with self._lock:  # tabs loading at the same time must not each create a blank chat
+            session = self.get(requested_id) or self.get(self.active_id) or self._latest_empty() or self.create()
+            self.active_id = session.id
         return session
 
     def _latest_empty(self) -> ChatSession | None:
@@ -260,6 +262,61 @@ QUICK_ACTIONS = [
     "Show details of application 1",
 ]
 
+# Prompts the assistant handles online and offline; used to suggest quick actions as the user types.
+PROMPT_BANK = QUICK_ACTIONS + [
+    "Show all applications under review",
+    "Show all approved applications",
+    "Show all rejected applications",
+    "Show all disbursed applications",
+    "List all personal loan applications",
+    "List all auto loan applications",
+    "How many applications are pending?",
+    "What is the total loan amount in the pipeline?",
+    "Submit a home loan of ₹25 lakh for applicant 1 for 20 years for house purchase",
+    "Attach income_proof salary.pdf to application 1",
+    "What documents are required for a home loan?",
+    "How is EMI calculated?",
+]
+APPLICATION_TEMPLATES = (
+    "Show details of application {n}",
+    "Start review of application {n}",
+    "Approve application {n}",
+    "Reject application {n}",
+)
+MAX_SUGGESTIONS = 4
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9_]+", text.lower()) if len(w) > 1 or w.isdigit()}
+
+
+def suggest_prompts(typed: str, limit: int = MAX_SUGGESTIONS) -> list[str]:
+    """Saved prompts that best match partially typed text; the default quick actions when nothing is typed."""
+    typed = " ".join((typed or "").split())
+    if not typed:
+        return QUICK_ACTIONS[:limit]
+    lowered = typed.lower()
+    query = _words(typed)
+    number = re.search(r"\d+", typed)
+    if typed.isdigit():  # a bare application number: offer its actions, safest first
+        return [t.format(n=typed) for t in APPLICATION_TEMPLATES][:limit]
+    candidates = list(PROMPT_BANK)
+    if number:
+        candidates = [t.format(n=number.group()) for t in APPLICATION_TEMPLATES] + candidates
+    last = lowered.split()[-1]  # may be half typed, so it also matches words it begins
+    scored = []
+    for order, prompt in enumerate(candidates):
+        text = prompt.lower()
+        target = _words(prompt)
+        hits = len(query & target) + (last not in target and any(w.startswith(last) for w in target))
+        overlap = hits / len(query) if query else 0.0
+        score = overlap + 0.6 * (lowered in text) + 0.4 * text.startswith(lowered)
+        score += 0.3 * SequenceMatcher(None, lowered, text).ratio()
+        if hits or lowered in text:
+            scored.append((-score, order, prompt))
+    scored.sort()
+    return list(dict.fromkeys(p for _, _, p in scored))[:limit]
+
 
 def _relative(ts: float) -> str:
     minutes = int((time.time() - ts) // 60)
@@ -274,6 +331,38 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}{'' if count == 1 else 's'}"
 
 
+# Watches Streamlit's chat box (which has no per-keystroke events) and reports what is typed, debounced.
+# `data.clear` changes when a suggestion is sent, which empties the half-typed draft.
+TYPING_WATCHER_JS = """
+export default function ({ data, setStateValue }) {
+  const w = window;
+  const send = (value) => {
+    if (value !== w.__chatTyped) { w.__chatTyped = value; setStateValue("typed", value); }
+  };
+  let area = null, timer = null;
+  const onInput = (e) => { clearTimeout(timer); timer = setTimeout(() => send(e.target.value), 250); };
+  const attach = () => {
+    const found = document.querySelector('[data-testid="stChatInputTextArea"]');
+    if (found && found !== area) {
+      area?.removeEventListener("input", onInput);
+      area = found;
+      area.addEventListener("input", onInput);
+    }
+    if (area && area.value === "" && w.__chatTyped) send("");  // the box empties itself after sending
+  };
+  attach();
+  if (area && data?.clear && data.clear !== w.__chatCleared) {
+    w.__chatCleared = data.clear;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(area, "");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  const observer = new MutationObserver(attach);
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => { observer.disconnect(); area?.removeEventListener("input", onInput); clearTimeout(timer); };
+}
+"""
+
+
 def run_ui() -> None:
     import streamlit as st
 
@@ -283,14 +372,36 @@ def run_ui() -> None:
     def get_store() -> SessionStore:  # one store per chat server: lives until the project is stopped
         return SessionStore()
 
+    @st.cache_resource
+    def typing_watcher():
+        from streamlit.components.v2 import component
+
+        return component("loandesk_typing_watcher", js=TYPING_WATCHER_JS)
+
     store = get_store()
     session = store.current(st.query_params.get("s"))
     if st.query_params.get("s") != session.id:
         st.query_params["s"] = session.id
     st.session_state.setdefault("pending_input", None)
+    st.session_state.setdefault("clear_draft", 0)
 
     def queue(text: str) -> None:
         st.session_state.pending_input = text
+        st.session_state.clear_draft += 1
+
+    @st.fragment
+    def quick_actions() -> None:
+        # A fragment, so typing reruns only this panel and never interrupts an answer being generated.
+        typed = typing_watcher()(key="typing", data={"clear": st.session_state.clear_draft},
+                                 on_typed_change=lambda: None).typed or ""
+        suggestions = suggest_prompts(typed)
+        st.subheader("Suggested prompts" if typed.strip() else "Quick actions")
+        if typed.strip() and not suggestions:
+            st.caption("No saved prompt matches yet. Press Enter to ask it anyway.")
+        for action in suggestions:
+            if st.button(action, key=f"qa_{action}", use_container_width=True):
+                queue(action)
+                st.rerun()
 
     def open_session(session_id: str) -> None:
         store.active_id = session_id
@@ -325,9 +436,7 @@ def run_ui() -> None:
                           on_change=rename_chat, args=(session.id,))
             st.button("🗑️ Delete chat", on_click=delete_chat, args=(session.id,), use_container_width=True)
         st.divider()
-        st.subheader("Quick actions")
-        for action in QUICK_ACTIONS:
-            st.button(action, key=f"qa_{action}", on_click=queue, args=(action,), use_container_width=True)
+        quick_actions()
         st.caption(f"Tools via MCP: {len(MCP_TOOLS)} · Chats are kept until the app is stopped")
 
     executor = session.executor
