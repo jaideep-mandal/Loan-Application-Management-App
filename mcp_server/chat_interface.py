@@ -455,6 +455,14 @@ SIDEBAR_CSS = """
 a.ld-nav { display: block; text-align: center; padding: .45rem .75rem; border-radius: .5rem; text-decoration: none;
   border: 1px solid rgba(128,128,128,.35); color: inherit !important; font-size: .9rem; margin-bottom: .25rem; }
 a.ld-nav:hover { border-color: #4f46e5; color: #4f46e5 !important; }
+/* Compact sidebar so more fits above the fold on a laptop screen. */
+[data-testid="stSidebarHeader"] { height: 2.5rem; padding-top: .5rem; padding-bottom: 0; }
+[data-testid="stSidebarUserContent"] { padding-bottom: 0 !important; }
+[data-testid="stSidebarUserContent"] [data-testid="stVerticalBlock"] { gap: .6rem; }
+/* Account footer stays pinned to the bottom of the sidebar, so Sign out never needs scrolling. */
+[data-testid="stLayoutWrapper"]:has(> .st-key-ld_account) { position: sticky; bottom: 0; z-index: 5; }
+.st-key-ld_account { background: #eef4f7;
+  margin-top: .25rem; padding: .6rem 0 .75rem; border-top: 1px solid rgba(128,128,128,.25); }
 </style>
 """
 
@@ -547,7 +555,6 @@ def run_ui() -> None:
     with st.sidebar:
         st.markdown(SIDEBAR_CSS + f'<a class="ld-nav" href="{FRONTEND_URL}/dashboard" target="_self">'
                     "← Back to LoanDesk</a>", unsafe_allow_html=True)
-        st.caption(f"Signed in as **{user.name}**", help=user.email)
         st.button("➕ New chat", on_click=new_chat, use_container_width=True, type="secondary")
         st.subheader("Chats")
         for item in store.list():
@@ -567,7 +574,9 @@ def run_ui() -> None:
         st.divider()
         quick_actions()
         st.caption(f"Tools via MCP: {len(MCP_TOOLS)} · Chats are kept until the app is stopped")
-        st.button("↪ Sign out", on_click=sign_out, use_container_width=True)
+        with st.container(key="ld_account"):
+            st.caption(f"Signed in as **{user.name}**", help=user.email)
+            st.button("↪ Sign out", on_click=sign_out, use_container_width=True)
 
     executor = session.executor
     st.title("🏦 Loan Management Assistant")
