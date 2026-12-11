@@ -18,12 +18,14 @@ Every AI phase works **without API keys** (offline/rule-based mode) and switches
 
 ```bash
 make install            # venv, dependencies, and .env from .env.example
-make backend            # terminal 1: API on :8000 (docs at /docs)
-make react              # terminal 2: React UI on :3000 (needs Node 18+)
-make ui                 # Phase 1 Streamlit UI (also: make rag | agent | chat | multi)
+make seed               # optional: demo officer and applications for a showcase
+make dev                # one command: API :8000 + React :3000 + AI chat :8504, prints the app link
 make test               # test suite
 make lint               # ruff
 ```
+
+To run services separately: `make backend` (API, docs at `/docs`), `make react` (React UI, needs Node 18+),
+`make ui` (Phase 1 Streamlit UI), `make rag | agent | chat | multi` (Phase 2–5 UIs), `make mcp` (standalone MCP server).
 
 Without `make`: `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt && cp .env.example .env`.
 Then set `JWT_SECRET_KEY` in `.env` (`python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`).
@@ -111,4 +113,16 @@ pytest tests/phase3 -v     # per phase: tests/phase2 … tests/phase5
 
 API-dependent tests skip when the backend is not running; live Gemini/LangSmith tests skip without keys.
 
-`plan.md` holds the original master plan.
+## Project layout
+
+```
+backend/       Phase 1 FastAPI app (app/) and Streamlit CRUD UI
+frontend/      React "LoanDesk" UI
+rag/           Phase 2 RAG chatbot and the user manual it answers from
+agent/         Phase 3 tool-calling agent
+mcp_server/    Phase 4 MCP server, client, prompt library and chat UI
+multi_agent/   Phase 5 LangGraph underwriting pipeline
+scripts/       dev launcher, demo seeding, setup check
+tests/         test_unit, test_api, test_db (Phase 1) and phase2 … phase5; shared fixtures in conftest.py
+docs/          plan.md, the original master plan
+```

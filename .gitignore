@@ -24,5 +24,10 @@ results/*.html
 frontend/node_modules/
 frontend/dist/
 frontend/.env
+frontend/*.local
 
+# logs and editor/OS files
 logs/
+*.log
+.DS_Store
+.idea/

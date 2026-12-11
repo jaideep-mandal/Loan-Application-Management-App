@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 
 import pytest
+import requests
+from dotenv import load_dotenv
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -21,6 +23,53 @@ from app.database import Base, get_db
 from app.main import app
 from app.models.user import User
 from app.utils.auth import hash_password
+
+# Phase 2-5 packages live at the repo root. .env is loaded only after the backend
+# app has been imported so the in-memory test DATABASE_URL above always wins.
+sys.path.insert(0, str(ROOT))
+load_dotenv(ROOT / ".env")
+
+
+# --- Phase 2-5 fixtures -------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def live_chain():
+    """Real RAG chain; requires GOOGLE_API_KEY and a populated ./chroma_db."""
+    if not os.getenv("GOOGLE_API_KEY"):
+        pytest.skip("GOOGLE_API_KEY not set")
+    from rag.rag_chain import build_rag_chain
+
+    chain, retriever = build_rag_chain()
+    if not retriever.invoke("loan"):
+        pytest.skip("ChromaDB collection is empty; run `python -m rag.ingest` first")
+    return chain, retriever
+
+
+@pytest.fixture
+def running_api():
+    """Skip unless the Phase 1 API is reachable and the agent can authenticate against it."""
+    from agent import tools
+
+    try:
+        resp = requests.get(
+            f"{tools.settings.api_base_url()}/dashboard/summary",
+            headers=tools._get_headers(refresh=True),
+            timeout=3,
+        )
+    except requests.exceptions.RequestException:
+        pytest.skip("Phase 1 API not running")
+    if resp.status_code != 200:
+        pytest.skip("Phase 1 API reachable but agent credentials are not configured (AGENT_EMAIL/AGENT_PASSWORD)")
+
+
+@pytest.fixture
+def live_llm():
+    if not os.getenv("GOOGLE_API_KEY"):
+        pytest.skip("GOOGLE_API_KEY not set")
+
+
+# --- Phase 1 fixtures ---------------------------------------------------------
 
 
 @pytest.fixture
