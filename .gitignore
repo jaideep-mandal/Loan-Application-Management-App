@@ -24,3 +24,5 @@ results/*.html
 frontend/node_modules/
 frontend/dist/
 frontend/.env
+
+logs/

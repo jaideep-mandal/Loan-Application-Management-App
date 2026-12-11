@@ -18,7 +18,7 @@ lint:
 test:
 	$(PY)/pytest tests -q -k "not UI"
 
-dev:  ## one command: API :8000 + React :3000 + AI chat :8504
+dev:  ## one command: API :8000 + React :3000 + AI chat :8504 (VERBOSE=1 streams logs)
 	$(PY)/python scripts/dev.py
 
 seed:  ## load demo applications for a showcase (safe to re-run)

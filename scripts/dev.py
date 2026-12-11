@@ -1,7 +1,9 @@
 """Start the whole app with one command:  make dev
 
-Runs the API (8000), the React UI (3000) and the AI chat window (8504) together,
-prefixes their output, and stops everything on Ctrl+C or if one of them exits.
+Runs the API (8000), the React UI (3000) and the AI chat window (8504) together and
+prints clickable links once all three are ready. Service logs go to logs/*.log
+(use `make dev VERBOSE=1` to stream them to the terminal instead). Ctrl+C stops everything,
+as does any one of them exiting.
 """
 from __future__ import annotations
 
@@ -26,9 +28,23 @@ SERVICES = [
 ]
 
 
-def pump(name: str, color: str, proc: subprocess.Popen) -> None:
+VERBOSE = os.getenv("VERBOSE") == "1"
+LOG_DIR = ROOT / "logs"
+
+
+READY_URLS = ["http://localhost:8000/docs", "http://localhost:3000", "http://localhost:8504"]
+
+
+def pump(name: str, color: str, proc: subprocess.Popen, log_file) -> None:
     for line in proc.stdout:
-        print(f"{color}[{name}]\033[0m {line.rstrip()}", flush=True)
+        log_file.write(line)
+        log_file.flush()
+        if VERBOSE:
+            print(f"{color}[{name}]\033[0m {line.rstrip()}", flush=True)
+
+
+def link(url: str) -> str:
+    return f"\033]8;;{url}\033\\{url}\033]8;;\033\\"
 
 
 def wait_ready(url: str, timeout: int = 60) -> bool:
@@ -68,19 +84,36 @@ def main() -> int:
     signal.signal(signal.SIGINT, lambda *_: (stop(), sys.exit(0)))
     signal.signal(signal.SIGTERM, lambda *_: (stop(), sys.exit(0)))
 
+    LOG_DIR.mkdir(exist_ok=True)
+    print("Starting API, React UI and AI chat...", flush=True)
     for name, color, cmd, cwd, extra_env in SERVICES:
         proc = subprocess.Popen(cmd, cwd=cwd, env={**os.environ, **extra_env},
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         procs.append((name, proc))
-        threading.Thread(target=pump, args=(name, color, proc), daemon=True).start()
+        log_file = open(LOG_DIR / f"{name}.log", "w")
+        threading.Thread(target=pump, args=(name, color, proc, log_file), daemon=True).start()
 
-    if wait_ready("http://localhost:8000/docs"):
-        print("\n\033[32mLoanDesk is up:\033[0m  React UI http://localhost:3000   |   Chat http://localhost:8504   |   API docs http://localhost:8000/docs\n", flush=True)
+    def ready_all() -> bool:
+        return all(wait_ready(url, 90) for url in READY_URLS)
+
+    if ready_all():
+        bold, green, reset = "\033[1m", "\033[32m", "\033[0m"
+        print(f"""
+{green}{bold}LoanDesk is ready{reset}
+
+  {bold}Open the app  ->{reset}  {link("http://localhost:3000")}
+  AI chat assistant   {link("http://localhost:8504")}
+  API docs            {link("http://localhost:8000/docs")}
+
+  Logs: logs/*.log  (make dev VERBOSE=1 to stream)   Press Ctrl+C to stop all.
+""", flush=True)
+    else:
+        print("A service did not become ready in time; check logs/*.log", flush=True)
 
     while True:
         for name, proc in procs:
             if proc.poll() is not None:
-                print(f"\n[{name}] exited with code {proc.returncode}; stopping the rest.")
+                print(f"\n[{name}] exited with code {proc.returncode}; see logs/{name}.log. Stopping the rest.")
                 stop()
                 return proc.returncode or 1
         time.sleep(1)
