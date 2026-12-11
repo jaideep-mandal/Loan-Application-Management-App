@@ -346,6 +346,8 @@ def test_session_id_in_logs(offline_executor, caplog):
 
 
 def test_live_llm_selects_tool(live_llm, running_api):
-    out = process_message("Give me the dashboard summary", "live1", chat_interface.build_executor())
+    # Free-form wording on purpose: exact prompt-library questions are answered without Gemini.
+    out = process_message("Could you summarise the overall loan pipeline numbers for me?", "live1",
+                          chat_interface.build_executor())
     assert out["mode"] == "online"
     assert any(a.tool == "get_dashboard_summary" for a, _ in out["intermediate_steps"])
