@@ -198,6 +198,7 @@ def run_ui() -> None:
         st.session_state.pending_input = text
 
     with st.sidebar:
+        st.link_button("← Back to LoanDesk", os.getenv("FRONTEND_URL", "http://localhost:3000"), use_container_width=True)
         st.header("Session Info")
         st.code(f"Session: {st.session_state.session_id}")
         st.caption(f"Tools via MCP: {len(MCP_TOOLS)}")

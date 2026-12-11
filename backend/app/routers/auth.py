@@ -78,7 +78,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse
     expires_delta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     expires_at = datetime.now(timezone.utc) + expires_delta
     token = create_access_token(
-        {"sub": user.email, "role": user.role},
+        {"sub": user.email, "role": user.role, "name": user.name},
         expires_delta=expires_delta,
     )
     logger.info(

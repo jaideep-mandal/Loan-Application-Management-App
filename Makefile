@@ -1,4 +1,4 @@
-.PHONY: install check lint test backend react ui rag agent mcp chat multi
+.PHONY: install check lint test dev seed backend react ui rag agent mcp chat multi
 
 PY := .venv/bin
 RUN := PYTHONPATH=.
@@ -17,6 +17,12 @@ lint:
 
 test:
 	$(PY)/pytest tests -q -k "not UI"
+
+dev:  ## one command: API :8000 + React :3000 + AI chat :8504
+	$(PY)/python scripts/dev.py
+
+seed:  ## load demo applications for a showcase (safe to re-run)
+	$(PY)/python scripts/seed_demo.py 2>&1 | grep -E '^(Created|Demo|Skipping|Could|Traceback)'
 
 backend:
 	cd backend && ../$(PY)/uvicorn app.main:app --reload --port $(PORT_API)

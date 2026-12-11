@@ -7,7 +7,7 @@ function decodeToken(token) {
   try {
     const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
     if (payload.exp * 1000 < Date.now()) return null
-    return { email: payload.sub, role: payload.role }
+    return { email: payload.sub, role: payload.role, name: payload.name || payload.sub.split('@')[0] }
   } catch {
     return null
   }
