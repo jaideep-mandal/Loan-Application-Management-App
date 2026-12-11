@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import pytest
+from langchain_core.messages import AIMessage
 
-from mcp_server import chat_interface, mcp_app
+from mcp_server import chat_interface, mcp_app, prompt_library
 from mcp_server.chat_interface import MCP_TOOLS, ChatExecutor, new_session_id, process_message
 from mcp_server.chat_router import ChatState, _parse_submit, handle
 from mcp_server.mcp_client import call_mcp_tool, list_mcp_tools
@@ -151,12 +152,108 @@ def test_suggest_prompts_defaults_and_no_match():
     assert len(chat_interface.suggest_prompts("application")) == chat_interface.MAX_SUGGESTIONS
 
 
-@pytest.mark.parametrize("prompt", [p for p in chat_interface.PROMPT_BANK
-                                    if not p.startswith(("What documents", "How is EMI"))])
-def test_suggested_prompts_are_understood_offline(prompt):
+AI_PROMPTS = {e.text for e in prompt_library.LIBRARY if e.kind == prompt_library.AI}
+
+
+def fake_tool(name, args):
+    if name == "get_dashboard_summary":
+        return {"total_applications": 4, "total_amount_requested": 1_000_000.0,
+                "by_status": {"submitted": 1, "under_review": 1, "approved": 1, "rejected": 1, "disbursed": 0},
+                "by_loan_type": {"personal": 2, "home": 1, "auto": 1}}
+    if name == "list_applications_by_filter":
+        items = [{"id": i, "loan_type": t, "amount_requested": a, "status": s, "submitted_at": d,
+                  "applicant": {"name": f"Applicant {i}"}}
+                 for i, t, a, s, d in [(1, "home", 600000, "submitted", "2026-01-05T10:00:00"),
+                                       (2, "personal", 150000, "under_review", "2026-02-01T10:00:00")]]
+        return {"items": items, "total_count": len(items), "page": 1, "limit": args.get("limit")}
+    if name == "get_application_details":
+        return {"id": args["application_id"], "loan_type": "home", "amount_requested": 600000, "status": "submitted"}
+    return {"id": args.get("application_id", 9), "status": args.get("new_status", "submitted"), "message": "Done"}
+
+
+class NoLLM:
+    def invoke(self, *_a, **_k):
+        raise AssertionError("the LLM must not be called for library prompts")
+
+
+class EchoLLM:
+    def __init__(self):
+        self.calls = 0
+
+    def invoke(self, payload, config=None):
+        self.calls += 1
+        return {"messages": payload["messages"] + [AIMessage(content="LLM answer")]}
+
+
+@pytest.fixture
+def library_executor(monkeypatch):
+    monkeypatch.setattr(chat_interface, "call_mcp_tool", fake_tool)
+    return ChatExecutor(graph=NoLLM())
+
+
+LIBRARY_PROMPTS = [p for p in chat_interface.PROMPT_BANK if p not in AI_PROMPTS] + [
+    t.format(n=3) for t in chat_interface.APPLICATION_TEMPLATES if t not in AI_PROMPTS]
+
+
+@pytest.mark.parametrize("prompt", LIBRARY_PROMPTS)
+def test_library_prompts_answer_without_llm(prompt, library_executor):
+    out = library_executor.invoke({"input": prompt})
+    assert out["mode"] == "library"
+    assert out["output"] and "⚠️" not in out["output"]
+    assert library_executor.history[-2].content == prompt  # kept as context for later LLM turns
+
+
+@pytest.mark.parametrize("prompt", sorted(AI_PROMPTS) + ["Is application 3 a good loan to approve?"])
+def test_ai_and_free_form_prompts_use_llm(prompt, monkeypatch):
+    monkeypatch.setattr(chat_interface, "call_mcp_tool", fake_tool)
+    llm = EchoLLM()
+    out = ChatExecutor(graph=llm).invoke({"input": prompt.replace("{n}", "3")})
+    assert llm.calls == 1 and out["mode"] == "online" and out["output"] == "LLM answer"
+
+
+@pytest.mark.parametrize("prompt, tools", [
+    ("Compare applications 1 and 2", ["get_application_details", "get_application_details"]),
+    ("Summarise any concerns in the current pipeline", ["get_dashboard_summary"]),
+])
+def test_ai_prompt_without_llm_shows_its_data(prompt, tools, monkeypatch):
+    monkeypatch.setattr(chat_interface, "call_mcp_tool", fake_tool)
+    out = ChatExecutor(offline_reason="no_llm").invoke({"input": prompt})
+    assert "AI model" in out["output"] and [a.tool for a, _ in out["intermediate_steps"]] == tools
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("  how many applications are PENDING ?? ", "How many applications are pending?"),
+    ("Approve application 42.", "Approve application {n}"),
+    ("show the 3 largest applications", "Show the 5 largest applications"),
+    ("How many rejected auto loans are there?", "How many approved home loans are there?"),
+    ("how many applications are pending right now", None),
+    ("approve application 4 because income verified", None),
+])
+def test_library_exact_match(text, expected):
+    hit = prompt_library.match(text)
+    assert (hit[0].text if hit else None) == expected
+
+
+def test_library_data_answers_use_live_data(library_executor):
+    assert "**1** application(s) are pending" in library_executor.invoke({"input": "How many applications are pending?"})["output"]
+    assert "50%" in library_executor.invoke({"input": "What is the approval rate?"})["output"]
+    largest = library_executor.invoke({"input": "Show the 2 largest applications"})["output"]
+    assert largest.index("#1") < largest.index("#2")
+
+
+def test_library_write_is_confirmed_without_llm(library_executor, monkeypatch):
     calls = []
-    reply = handle(prompt, ChatState(), lambda name, args: calls.append(name) or {"id": 1, "items": [], "total": 0})
-    assert calls or "Please confirm" in reply   # routed to an MCP tool, or a confirmable submit
+    monkeypatch.setattr(chat_interface, "call_mcp_tool", lambda n, a: calls.append(n) or fake_tool(n, a))
+    out = library_executor.invoke({"input": "Approve application 3"})
+    assert "Please confirm" in out["output"] and calls == []
+    out = library_executor.invoke({"input": "yes"})
+    assert calls == ["update_application_status"] and out["mode"] == "library"
+
+
+def test_pending_confirmation_lapses_when_user_moves_on(library_executor):
+    library_executor.invoke({"input": "Reject application 3"})
+    library_executor.invoke({"input": "Give me the dashboard summary"})
+    assert library_executor.state.pending is None
 
 
 def test_offline_executor_when_no_key(offline_executor):
@@ -164,7 +261,7 @@ def test_offline_executor_when_no_key(offline_executor):
 
 
 def test_offline_dashboard_uses_mcp_tool(offline_executor, running_api):
-    out = process_message("Give me the dashboard summary", "s2", offline_executor)
+    out = process_message("dashboard please", "s2", offline_executor)
     assert out["mode"] == "offline"
     assert [a.tool for a, _ in out["intermediate_steps"]] == ["get_dashboard_summary"]
 

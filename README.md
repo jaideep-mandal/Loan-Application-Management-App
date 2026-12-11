@@ -84,6 +84,12 @@ afterwards. The token is swapped for a server-side ticket, so the chat URL carri
 only their own chats. *Back to LoanDesk* opens in the same tab, and *Sign out* in the chat also signs out of LoanDesk.
 As you type, the sidebar's *Quick actions* turn into *Suggested prompts*: the closest saved prompts to what you have
 typed (a bare number such as `12` offers the actions for application 12). Click one to send it.
+These prompts come from a prompt library (`mcp_server/prompt_library.py`). A picked or exactly typed library prompt
+is answered **without calling Gemini**: policy questions use saved answers from the user manual, data questions
+(counts, totals, approval rate, largest/most recent/longest-waiting applications) use the MCP tools, and data changes
+(start review, approve, reject, submit, attach) ask for a yes/no confirmation. Only the AI prompts (risk assessment,
+rejection note, comparisons, pipeline concerns) and free-form questions go to Gemini; library answers are kept in the
+conversation so Gemini can follow up on them. The log event `chat_library_answer` marks each answer from the library.
 
 **Phase 5.** Calculations (EMI at 12% p.a., DTI, risk score) and decision rules are deterministic; Gemini only writes the
 risk summary and reasoning. APPROVE needs compliance, score ≥ 60 and an affordable EMI; REJECT is for score < 40 or an

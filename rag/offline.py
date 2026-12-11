@@ -166,6 +166,81 @@ FAQ: tuple[FaqEntry, ...] = (
         "maximum is 80%: for a ₹50 lakh property the maximum loan is ₹40 lakhs.",
         ("ltv", "loan-to-value", "value"),
     ),
+    FaqEntry(
+        "What are the loan tenure limits?",
+        "Tenure is set in months: personal loans 12–60 months, home loans 12–360 months (up to 30 years) "
+        "and auto loans 12–84 months.",
+        ("tenure", "months", "years", "duration", "term", "period"),
+    ),
+    FaqEntry(
+        "What is the minimum income required?",
+        "Minimum annual income: personal loan ₹2,40,000 (₹20,000/month), home loan ₹4,80,000 "
+        "(₹40,000/month) and auto loan ₹1,80,000 (₹15,000/month). For a home loan the EMI should not "
+        "exceed 50% of monthly income.",
+        ("minimum", "income", "salary", "earn", "annual", "monthly"),
+    ),
+    FaqEntry(
+        "What is the maximum auto loan amount?",
+        "An auto loan can cover up to 90% of the vehicle's value, with a tenure of 12–84 months.",
+        ("maximum", "auto", "car", "vehicle", "amount", "limit"),
+    ),
+    FaqEntry(
+        "Can first-time borrowers without a credit history apply?",
+        "Applicants without a CIBIL score (for example first-time borrowers) may be considered for secured "
+        "loans only, i.e. home or auto loans with collateral. Personal loans require a minimum CIBIL score of 650.",
+        ("without", "history", "first", "borrower", "secured", "collateral"),
+    ),
+    FaqEntry(
+        "What is the difference between sanction and disbursement amount?",
+        "The sanction amount is the loan amount the bank approves. The disbursement amount is what is actually "
+        "transferred, which can be lower if processing fees or insurance premiums are deducted upfront.",
+        ("sanction", "disbursement", "disbursed", "difference", "sanctioned"),
+    ),
+    FaqEntry(
+        "How do I replace a wrong document?",
+        "Ask the loan officer through the application's comments. They mark the incorrect document and the "
+        "correct one can then be uploaded. Only unverified documents can be replaced.",
+        ("replace", "wrong", "incorrect", "document", "reupload"),
+    ),
+    FaqEntry(
+        "What employment types are eligible?",
+        "Both salaried and self-employed applicants are eligible. Salaried applicants need at least 6 months "
+        "with their current employer; self-employed applicants need a business vintage of at least 2 years.",
+        ("employment", "salaried", "self-employed", "business", "job", "employer"),
+    ),
+    FaqEntry(
+        "How is income verified?",
+        "Salaried income is verified with salary slips and Form 16. Self-employed income is verified with "
+        "Income Tax Returns (ITR) for the last 2 years.",
+        ("income", "verified", "verify", "verification", "form", "itr", "proof"),
+    ),
+    FaqEntry(
+        "Who can approve disbursements?",
+        "Only a Branch Manager can approve disbursements (approved → disbursed). Loan officers can review, "
+        "approve or reject applications and verify documents, while applicants can only see their own applications.",
+        ("who", "approve", "disbursement", "manager", "role", "roles", "permissions", "officer"),
+    ),
+    FaqEntry(
+        "What if an application is under review for too long?",
+        "Contact the branch helpdesk once an application passes its target time. Personal loans should be decided "
+        "within 7 business days, home loans within 21 and auto loans within 5. Reviews happen Monday–Saturday, "
+        "9 AM–6 PM, so a day or two in 'submitted' is normal.",
+        ("long", "stuck", "delay", "delayed", "waiting", "overdue", "helpdesk"),
+        live=lambda s: f"Right now {s['by_status']['under_review']} application(s) are under review.",
+    ),
+    FaqEntry(
+        "How do I contact my loan officer?",
+        "Once an application is under review, the assigned loan officer's contact details appear on the "
+        "application's detail page. Comments added to the application are also visible to the officer.",
+        ("contact", "officer", "reach", "speak", "talk"),
+    ),
+    FaqEntry(
+        "What do FOIR, NPA and Pre-EMI mean?",
+        "CIBIL score: credit score from TransUnion CIBIL, 300–900, higher is better. FOIR: Fixed Obligation to "
+        "Income Ratio, monthly obligations ÷ income. NPA: Non-Performing Asset, a loan with overdue payments. "
+        "Pre-EMI: interest-only payment before the full loan is disbursed.",
+        ("foir", "npa", "pre-emi", "glossary", "mean", "meaning", "term", "terms"),
+    ),
 )
 
 

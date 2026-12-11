@@ -26,7 +26,7 @@ from opentelemetry import trace  # noqa: E402
 
 from agent import settings as agent_settings  # noqa: E402
 from agent.agent import ToolAction, _text  # noqa: E402
-from mcp_server import settings  # noqa: E402
+from mcp_server import prompt_library, settings  # noqa: E402
 from mcp_server.chat_router import ChatState, handle  # noqa: E402
 from mcp_server.mcp_client import build_langchain_tools, call_mcp_tool  # noqa: E402
 
@@ -73,6 +73,12 @@ class ChatExecutor:
 
     def invoke(self, inputs: dict, config: dict | None = None) -> dict:
         message = inputs["input"]
+        if self.state.pending:
+            if prompt_library.is_confirmation_reply(message):
+                return self._library(message, None)
+            self.state.pending = None  # the user moved on; the earlier confirmation lapses
+        if (hit := prompt_library.match(message)) and hit[0].kind != prompt_library.AI:
+            return self._library(message, hit)
         if self.online:
             try:
                 return self._online(message, config)
@@ -96,17 +102,40 @@ class ChatExecutor:
         self.history += [HumanMessage(content=message), AIMessage(content=output)]
         return {"input": message, "output": output, "intermediate_steps": steps, "mode": "online"}
 
-    def _offline(self, message: str, reason: str) -> dict:
-        logger.warning("chat_offline_mode", reason=reason)
+    def _recording_call(self, steps: list):
         self.state.steps = []
-        steps: list = []
 
         def call(name: str, args: dict) -> dict:
             result = call_mcp_tool(name, args)
             steps.append((ToolAction(name, args), str(result)[:600]))
             return result
+        return call
 
-        output = handle(message, self.state, call)
+    def _library(self, message: str, hit) -> dict:
+        """Answer from the prompt library (or a pending confirmation) without calling the LLM."""
+        steps: list = []
+        call = self._recording_call(steps)
+        if hit is None:
+            output, kind = handle(message, self.state, call), "confirmation"
+        else:
+            entry, m = hit
+            output, kind = prompt_library.answer(entry, m, message, self.state, call), entry.kind
+        logger.info("chat_library_answer", kind=kind, tool_calls=len(steps))
+        self.history += [HumanMessage(content=message), AIMessage(content=output)]
+        return {"input": message, "output": output, "intermediate_steps": steps, "mode": "library"}
+
+    def _offline(self, message: str, reason: str) -> dict:
+        logger.warning("chat_offline_mode", reason=reason)
+        steps: list = []
+        call = self._recording_call(steps)
+        hit = prompt_library.match(message)
+        if hit and hit[0].kind == prompt_library.AI:
+            ids = re.findall(r"\d+", message)[:2]
+            prompts = [f"Show details of application {n}" for n in ids] or ["Give me the dashboard summary"]
+            output = ("This request needs the AI model, which is unavailable right now. Here is the data it would use:"
+                      "\n\n" + "\n\n".join(handle(p, self.state, call) for p in prompts))
+        else:
+            output = handle(message, self.state, call)
         return {"input": message, "output": output, "intermediate_steps": steps,
                 "mode": "offline", "offline_reason": reason}
 
@@ -328,27 +357,10 @@ QUICK_ACTIONS = [
     "Show details of application 1",
 ]
 
-# Prompts the assistant handles online and offline; used to suggest quick actions as the user types.
-PROMPT_BANK = QUICK_ACTIONS + [
-    "Show all applications under review",
-    "Show all approved applications",
-    "Show all rejected applications",
-    "Show all disbursed applications",
-    "List all personal loan applications",
-    "List all auto loan applications",
-    "How many applications are pending?",
-    "What is the total loan amount in the pipeline?",
-    "Submit a home loan of ₹25 lakh for applicant 1 for 20 years for house purchase",
-    "Attach income_proof salary.pdf to application 1",
-    "What documents are required for a home loan?",
-    "How is EMI calculated?",
-]
-APPLICATION_TEMPLATES = (
-    "Show details of application {n}",
-    "Start review of application {n}",
-    "Approve application {n}",
-    "Reject application {n}",
-)
+# Suggested as the user types. Picking a library prompt answers it without the LLM unless it is an AI prompt.
+PROMPT_BANK = list(dict.fromkeys(QUICK_ACTIONS + prompt_library.prompts()))
+APPLICATION_TEMPLATES = prompt_library.templates()
+EXAMPLE_TEMPLATES = {e.text for e in prompt_library.LIBRARY if "{n}" in e.text and e.kind != prompt_library.ACTION}
 MAX_SUGGESTIONS = 4
 
 
@@ -369,6 +381,8 @@ def suggest_prompts(typed: str, limit: int = MAX_SUGGESTIONS) -> list[str]:
     candidates = list(PROMPT_BANK)
     if number:
         candidates = [t.format(n=number.group()) for t in APPLICATION_TEMPLATES] + candidates
+    else:  # show read-only per-application prompts as examples; data changes wait for a number
+        candidates += [t.format(n=1) for t in APPLICATION_TEMPLATES if t in EXAMPLE_TEMPLATES]
     last = lowered.split()[-1]  # may be half typed, so it also matches words it begins
     scored = []
     for order, prompt in enumerate(candidates):
