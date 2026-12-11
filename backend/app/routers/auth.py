@@ -12,11 +12,17 @@ from app.config import ACCESS_TOKEN_EXPIRE_MINUTES
 from app.database import get_db
 from app.models.user import User
 from app.schemas.auth import LoginRequest, LoginResponse, RegisterRequest, RegisterResponse
-from app.utils.auth import create_access_token, hash_password, verify_password
+from app.utils.auth import create_access_token, get_current_user, hash_password, verify_password
 
 
 router = APIRouter()
 logger = structlog.get_logger(__name__)
+
+
+@router.get("/me", response_model=RegisterResponse)
+def me(user: User = Depends(get_current_user)) -> RegisterResponse:
+    """The signed-in user; a 401 tells clients their session ended (expired, or the API restarted)."""
+    return RegisterResponse(id=user.id, name=user.name, email=user.email, role=user.role)
 
 
 @router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)

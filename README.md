@@ -64,7 +64,7 @@ All settings come from `.env` (see [.env.example](.env.example)):
 metadata only. Status moves forward only: submitted → under_review → approved/rejected → disbursed. Registration creates
 `loan_officer` accounts; replace with controlled role provisioning before any real deployment.
 
-**React frontend ("LoanDesk").** Vite + React Router + Axios, in `frontend/`, with a sidebar shell, light/dark theme (follows the OS, toggle persisted), Inter font and Lucide icons: split-screen login/register (JWT in localStorage, role read from the token), application list with status tabs, search and loan-type filter, submission form with loan-type cards, live EMI estimate and client/server validation, detail page with a progress stepper, documents and status timeline (staff can update status), toast feedback, and a KPI dashboard with a status donut. Responsive down to mobile. `VITE_API_BASE_URL` in `frontend/.env` points at the API. The AI chat phases remain in Streamlit.
+**React frontend ("LoanDesk").** Vite + React Router + Axios, in `frontend/`, with a sidebar shell, light/dark theme (follows the OS, toggle persisted), Inter font and Lucide icons: split-screen login/register (JWT in localStorage, role read from the token), application list with status tabs, search and loan-type filter, submission form with loan-type cards, live EMI estimate and client/server validation, detail page with a progress stepper, documents and status timeline (staff can update status), toast feedback, and a KPI dashboard with a status donut. Responsive down to mobile. `VITE_API_BASE_URL` in `frontend/.env` points at the API. Restarting the API signs everyone out: each start gets a new boot ID that is stamped into tokens, and the app checks its stored token with `GET /api/v1/auth/me` on every load, so any page goes to the login screen after a restart. The AI chat phases remain in Streamlit.
 
 **Phase 2.** `python -m rag.ingest` rebuilds the vector store. Offline mode serves saved FAQ answers plus live figures
 from the database; type-ahead suggestions and a closed-prompt chooser work online and offline.
@@ -79,6 +79,9 @@ is summarized. Uses `langchain.agents.create_agent` (`AgentExecutor` no longer e
 Chats are kept for as long as the chat server runs, so switching to the React UI and back resumes the same
 conversation (the URL carries `?s=<id>`). Each chat is named from its first message, like Copilot Chat; the sidebar
 lists them, with *New chat*, rename and delete. Stopping the project clears them.
+The chat needs a LoanDesk sign-in: opening it signed out redirects to the LoanDesk login, which returns to the chat
+afterwards. The token is swapped for a server-side ticket, so the chat URL carries only `?a=<ticket>`. Each user sees
+only their own chats. *Back to LoanDesk* opens in the same tab, and *Sign out* in the chat also signs out of LoanDesk.
 As you type, the sidebar's *Quick actions* turn into *Suggested prompts*: the closest saved prompts to what you have
 typed (a bare number such as `12` offers the actions for application 12). Click one to send it.
 

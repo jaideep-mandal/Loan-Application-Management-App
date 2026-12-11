@@ -110,6 +110,30 @@ def test_concurrent_first_loads_share_one_chat():
     assert len(store.list()) == 1 and all(s is sessions[0] for s in sessions)
 
 
+
+def test_chat_sign_in_tickets():
+    valid = {"good": chat_interface.ChatUser("priya@x.com", "Priya", "loan_officer", "good")}
+    auth = chat_interface.AuthTickets(verify=valid.get)
+    assert auth.sign_in("bad") is None
+    ticket = auth.sign_in("good")
+    assert ticket != "good" and auth.user(ticket).name == "Priya"   # the URL carries a ticket, not the JWT
+    assert auth.user(None) is None and auth.user("unknown") is None
+
+    valid.clear()                                                   # API restarted: token no longer accepted
+    assert auth.user(ticket) is None
+
+    valid["good"] = chat_interface.ChatUser("priya@x.com", "Priya", "loan_officer", "good")
+    ticket = auth.sign_in("good")
+    auth.sign_out(ticket)
+    assert auth.user(ticket) is None
+
+
+def test_each_user_has_their_own_chats():
+    chats = chat_interface.UserChats(executor_factory=ChatExecutor)
+    priya, karan = chats.for_user("priya@x.com"), chats.for_user("karan@x.com")
+    assert chats.for_user("priya@x.com") is priya and priya is not karan
+    assert priya.current().id != karan.current().id
+
 @pytest.mark.parametrize("typed, first", [
     ("pend", "Show all pending applications"),
     ("dash", "Give me the dashboard summary"),

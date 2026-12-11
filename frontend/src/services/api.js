@@ -13,8 +13,9 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    const isLogin = error.config?.url?.includes('/auth/login')
-    if (error.response?.status === 401 && !isLogin) {
+    // Login failures and the startup session check are handled by their callers.
+    const isAuthCall = /\/auth\/(login|me)/.test(error.config?.url || '')
+    if (error.response?.status === 401 && !isAuthCall) {
       localStorage.removeItem('token')
       window.location.assign('/login')
     }
@@ -32,6 +33,7 @@ export function errorMessage(error) {
 }
 
 export const login = (email, password) => api.post('/auth/login', { email, password }).then((r) => r.data)
+export const me = () => api.get('/auth/me').then((r) => r.data)
 export const register = (payload) => api.post('/auth/register', payload).then((r) => r.data)
 export const listApplications = (params) => api.get('/applications', { params }).then((r) => r.data)
 export const getApplication = (id) => api.get(`/applications/${id}`).then((r) => r.data)

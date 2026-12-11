@@ -121,6 +121,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .skeleton { border-radius: 8px; background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 37%, var(--surface-2) 63%); background-size: 400% 100%; animation: shimmer 1.4s ease infinite; }
 @keyframes shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
 .spinner { width: 16px; height: 16px; border: 2px solid rgb(255 255 255 / 40%); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
+.page-loading { min-height: 100vh; display: grid; place-items: center; }
+.page-loading .spinner { width: 28px; height: 28px; border-color: var(--primary-soft); border-top-color: var(--primary); }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* stats */

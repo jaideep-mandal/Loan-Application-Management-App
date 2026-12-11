@@ -5,10 +5,12 @@ import ApplicationForm from './components/ApplicationForm.jsx'
 import ApplicationList from './components/ApplicationList.jsx'
 import Dashboard from './components/Dashboard.jsx'
 import Login from './pages/Login.jsx'
+import Spinner from './components/Spinner.jsx'
 import { useAuth } from './services/auth.jsx'
 
 function Protected({ children }) {
-  const { user } = useAuth()
+  const { user, verified } = useAuth()
+  if (!verified) return <div className="page-loading"><Spinner /></div>
   return user ? children : <Navigate to="/login" replace />
 }
 

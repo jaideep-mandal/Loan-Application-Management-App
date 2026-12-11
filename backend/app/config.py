@@ -53,3 +53,6 @@ if not JWT_SECRET_KEY:
         RuntimeWarning,
         stacklevel=2,
     )
+
+# Changes on every API start and is stamped into each token, so a restart signs everyone out.
+BOOT_ID = secrets.token_hex(8)

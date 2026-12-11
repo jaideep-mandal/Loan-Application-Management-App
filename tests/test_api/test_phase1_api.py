@@ -230,3 +230,17 @@ def test_status_transition_api_contract(
         headers=auth_headers,
     )
     assert response.status_code == (200 if valid else 400)
+
+
+def test_auth_me_returns_signed_in_user(client, auth_headers):
+    response = client.get("/api/v1/auth/me", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json()["email"] == "officer@test.com" and response.json()["name"] == "Test Officer"
+
+
+def test_tokens_from_before_an_api_restart_are_rejected(client, auth_headers, monkeypatch):
+    import app.utils.auth as auth_utils
+
+    monkeypatch.setattr(auth_utils, "BOOT_ID", "restarted")
+    assert client.get("/api/v1/auth/me", headers=auth_headers).status_code == 401
+    assert client.get("/api/v1/applications", headers=auth_headers).status_code == 401

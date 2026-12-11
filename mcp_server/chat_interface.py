@@ -18,11 +18,13 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import structlog  # noqa: E402
+import requests  # noqa: E402
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage  # noqa: E402
 from langsmith import traceable  # noqa: E402
 from langsmith.run_helpers import get_current_run_tree  # noqa: E402
 from opentelemetry import trace  # noqa: E402
 
+from agent import settings as agent_settings  # noqa: E402
 from agent.agent import ToolAction, _text  # noqa: E402
 from mcp_server import settings  # noqa: E402
 from mcp_server.chat_router import ChatState, handle  # noqa: E402
@@ -255,6 +257,70 @@ class SessionStore:
                 self.active_id = remaining[0].id if remaining else None
 
 
+@dataclass
+class ChatUser:
+    email: str
+    name: str
+    role: str
+    token: str
+
+
+def verify_token(token: str) -> ChatUser | None:
+    """Ask the API who the token belongs to; None when it is invalid, expired or from before an API restart."""
+    try:
+        response = requests.get(f"{agent_settings.api_base_url()}/auth/me",
+                                headers={"Authorization": f"Bearer {token}"}, timeout=5)
+    except requests.RequestException:
+        return None
+    if response.status_code != 200:
+        return None
+    me = response.json()
+    return ChatUser(email=me["email"], name=me["name"], role=me["role"], token=token)
+
+
+class AuthTickets:
+    """Sign-ins handed over from LoanDesk. The JWT stays on the server; the URL only carries a random ticket.
+
+    Lives in the chat server process, so restarting the project signs everyone out of the chat too.
+    """
+
+    def __init__(self, verify=verify_token) -> None:
+        self._verify = verify
+        self._tickets: dict[str, ChatUser] = {}
+
+    def sign_in(self, token: str) -> str | None:
+        user = self._verify(token)
+        if user is None:
+            return None
+        ticket = uuid.uuid4().hex
+        self._tickets[ticket] = user
+        return ticket
+
+    def user(self, ticket: str | None) -> ChatUser | None:
+        """The ticket's user, re-checked with the API so a restarted or signed-out API ends the chat session."""
+        user = self._tickets.get(ticket) if ticket else None
+        if user and self._verify(user.token) is None:
+            self._tickets.pop(ticket, None)
+            return None
+        return user
+
+    def sign_out(self, ticket: str | None) -> None:
+        self._tickets.pop(ticket or "", None)
+
+
+class UserChats:
+    """Each signed-in user gets their own chat list."""
+
+    def __init__(self, executor_factory=None) -> None:
+        self._factory = executor_factory
+        self._stores: dict[str, SessionStore] = {}
+        self._lock = threading.Lock()
+
+    def for_user(self, email: str) -> SessionStore:
+        with self._lock:
+            return self._stores.setdefault(email, SessionStore(self._factory))
+
+
 QUICK_ACTIONS = [
     "Show all pending applications",
     "Give me the dashboard summary",
@@ -362,6 +428,22 @@ export default function ({ data, setStateValue }) {
 }
 """
 
+# Sends the browser to `data.url` in the same tab (used for sign-in and sign-out).
+REDIRECT_JS = """
+export default function ({ data }) {
+  if (data?.url) window.location.replace(data.url);
+}
+"""
+
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+SIDEBAR_CSS = """
+<style>
+a.ld-nav { display: block; text-align: center; padding: .45rem .75rem; border-radius: .5rem; text-decoration: none;
+  border: 1px solid rgba(128,128,128,.35); color: inherit !important; font-size: .9rem; margin-bottom: .25rem; }
+a.ld-nav:hover { border-color: #4f46e5; color: #4f46e5 !important; }
+</style>
+"""
+
 
 def run_ui() -> None:
     import streamlit as st
@@ -369,8 +451,12 @@ def run_ui() -> None:
     st.set_page_config(page_title="Loan Management Chat", page_icon="🏦", layout="wide")
 
     @st.cache_resource
-    def get_store() -> SessionStore:  # one store per chat server: lives until the project is stopped
-        return SessionStore()
+    def get_auth() -> AuthTickets:  # sign-ins and chats live until the chat server stops
+        return AuthTickets()
+
+    @st.cache_resource
+    def get_chats() -> UserChats:
+        return UserChats()
 
     @st.cache_resource
     def typing_watcher():
@@ -378,7 +464,30 @@ def run_ui() -> None:
 
         return component("loandesk_typing_watcher", js=TYPING_WATCHER_JS)
 
-    store = get_store()
+    @st.cache_resource
+    def redirector():
+        from streamlit.components.v2 import component
+
+        return component("loandesk_redirect", js=REDIRECT_JS)
+
+    def redirect(url: str, message: str) -> None:
+        st.info(message)
+        redirector()(key="redirect", data={"url": url})
+        st.stop()
+
+    auth = get_auth()
+    if st.session_state.pop("signing_out", False):  # also clears LoanDesk's stored sign-in
+        redirect(f"{FRONTEND_URL}/login?logout=1", "Signing you out…")
+    if token := st.query_params.get("token"):  # arriving from LoanDesk: swap the JWT for a ticket
+        del st.query_params["token"]
+        if ticket := auth.sign_in(token):
+            st.query_params["a"] = ticket
+    ticket = st.query_params.get("a")
+    user = auth.user(ticket)
+    if user is None:
+        redirect(f"{FRONTEND_URL}/login?next=chat", "Please sign in to LoanDesk to use the assistant. Redirecting…")
+
+    store = get_chats().for_user(user.email)
     session = store.current(st.query_params.get("s"))
     if st.query_params.get("s") != session.id:
         st.query_params["s"] = session.id
@@ -417,8 +526,14 @@ def run_ui() -> None:
     def rename_chat(session_id: str) -> None:
         store.rename(session_id, st.session_state.get(f"rename_{session_id}", ""))
 
+    def sign_out() -> None:
+        auth.sign_out(ticket)
+        st.session_state.signing_out = True
+
     with st.sidebar:
-        st.link_button("← Back to LoanDesk", os.getenv("FRONTEND_URL", "http://localhost:3000"), use_container_width=True)
+        st.markdown(SIDEBAR_CSS + f'<a class="ld-nav" href="{FRONTEND_URL}/dashboard" target="_self">'
+                    "← Back to LoanDesk</a>", unsafe_allow_html=True)
+        st.caption(f"Signed in as **{user.name}**", help=user.email)
         st.button("➕ New chat", on_click=new_chat, use_container_width=True, type="secondary")
         st.subheader("Chats")
         for item in store.list():
@@ -438,6 +553,7 @@ def run_ui() -> None:
         st.divider()
         quick_actions()
         st.caption(f"Tools via MCP: {len(MCP_TOOLS)} · Chats are kept until the app is stopped")
+        st.button("↪ Sign out", on_click=sign_out, use_container_width=True)
 
     executor = session.executor
     st.title("🏦 Loan Management Assistant")

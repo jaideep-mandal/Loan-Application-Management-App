@@ -1,19 +1,33 @@
-import { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { BarChart3, Eye, EyeOff, Landmark, ShieldCheck, Sparkles } from 'lucide-react'
 import { errorMessage, register } from '../services/api.js'
-import { useAuth } from '../services/auth.jsx'
+import { chatUrl, useAuth } from '../services/auth.jsx'
 import Spinner from '../components/Spinner.jsx'
 
 export default function Login() {
-  const { user, signIn } = useAuth()
+  const { user, verified, signIn, signOut } = useAuth()
   const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const toChat = params.get('next') === 'chat'  // came from the chat: return there after signing in
+  const loggingOut = params.has('logout')       // signed out from the chat
   const [mode, setMode] = useState('login')
   const [form, setForm] = useState({ name: '', email: '', password: '' })
   const [show, setShow] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
+  useEffect(() => {
+    if (!loggingOut) return
+    signOut()
+    navigate(toChat ? '/login?next=chat' : '/login', { replace: true })
+  }, [loggingOut, toChat, signOut, navigate])
+
+  useEffect(() => {
+    if (verified && user && toChat && !loggingOut) window.location.replace(chatUrl())
+  }, [verified, user, toChat, loggingOut])
+
+  if (!verified || loggingOut || (user && toChat)) return <div className="page-loading"><Spinner /></div>
   if (user) return <Navigate to="/" replace />
 
   const set = (field) => (e) => setForm({ ...form, [field]: e.target.value })
@@ -26,7 +40,7 @@ export default function Login() {
     try {
       if (!isLogin) await register(form)
       await signIn(form.email, form.password)
-      navigate('/')
+      if (!toChat) navigate('/')
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -53,7 +67,8 @@ export default function Login() {
           <div>
             <h1>{isLogin ? 'Welcome back' : 'Create your account'}</h1>
             <p className="hint" style={{ marginTop: 6 }}>
-              {isLogin ? 'Sign in to manage loan applications.' : 'Register to start managing applications.'}
+              {toChat ? 'Sign in to continue to the AI chat assistant.'
+                : isLogin ? 'Sign in to manage loan applications.' : 'Register to start managing applications.'}
             </p>
           </div>
           <form onSubmit={submit}>

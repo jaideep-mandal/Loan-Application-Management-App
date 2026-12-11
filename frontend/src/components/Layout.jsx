@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { FilePlus2, FileText, Landmark, LayoutDashboard, LogOut, Menu, MessageSquareText, Moon, Sun } from 'lucide-react'
 import { initials, label } from '../services/format.js'
-import { useAuth } from '../services/auth.jsx'
+import { CHAT_URL, chatUrl, useAuth } from '../services/auth.jsx'
 import { applyTheme, getTheme } from '../services/theme.js'
 
 const NAV = [
@@ -10,8 +10,6 @@ const NAV = [
   { to: '/applications', icon: FileText, text: 'Applications', end: true },
   { to: '/applications/new', icon: FilePlus2, text: 'New application' },
 ]
-
-const CHAT_URL = import.meta.env.VITE_CHAT_URL || 'http://localhost:8504'
 
 export default function Layout() {
   const { user, signOut } = useAuth()
@@ -44,7 +42,7 @@ export default function Layout() {
         </nav>
         <span className="nav-label">Assistant</span>
         <nav className="nav">
-          <a href={CHAT_URL}><MessageSquareText size={18} />AI chat assistant</a>
+          <a href={CHAT_URL} onClick={(e) => { e.preventDefault(); window.location.assign(chatUrl()) }}><MessageSquareText size={18} />AI chat assistant</a>
         </nav>
         <div className="sidebar-foot">
           <button className="btn ghost" onClick={toggleTheme}>

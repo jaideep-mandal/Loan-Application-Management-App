@@ -10,7 +10,7 @@ from opentelemetry import trace
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
-from app.config import ACCESS_TOKEN_EXPIRE_MINUTES, JWT_ALGORITHM, JWT_SECRET_KEY
+from app.config import ACCESS_TOKEN_EXPIRE_MINUTES, BOOT_ID, JWT_ALGORITHM, JWT_SECRET_KEY
 from app.database import get_db
 from app.models.user import User
 
@@ -37,6 +37,7 @@ def create_access_token(
     )
     payload = data.copy()
     payload["exp"] = expires_at
+    payload["boot"] = BOOT_ID
     return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 
@@ -86,6 +87,16 @@ def get_current_user(
             )
             raise _unauthorized() from exc
 
+        if payload.get("boot") != BOOT_ID:
+            span.set_attribute("auth.token_valid", False)
+            log.warning(
+                "authentication_failed",
+                operation="auth.validate",
+                status="failure",
+                error="Token was issued before the API restarted",
+                reason="session_expired",
+            )
+            raise _unauthorized()
         user = db.query(User).filter(User.email == email).first()
         if user is None:
             span.set_attribute("auth.token_valid", False)
