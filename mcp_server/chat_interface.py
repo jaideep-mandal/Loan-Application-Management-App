@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -168,6 +169,90 @@ def new_session_id() -> str:
     return str(uuid.uuid4())[:8]
 
 
+DEFAULT_TITLE = "New chat"
+TITLE_MAX = 40
+
+
+def make_title(message: str) -> str:
+    """Short chat name from the first user message, e.g. 'Show all pending applications'."""
+    text = " ".join((message or "").split()).rstrip(" ?!.,;:")
+    if not text:
+        return DEFAULT_TITLE
+    text = text[0].upper() + text[1:]
+    if len(text) > TITLE_MAX:
+        text = text[:TITLE_MAX].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+    return text
+
+
+@dataclass
+class ChatSession:
+    id: str
+    executor: ChatExecutor
+    title: str = DEFAULT_TITLE
+    messages: list = field(default_factory=list)
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
+    titled: bool = False  # True once named from a message or renamed by the user
+
+
+class SessionStore:
+    """Chat sessions kept for the life of the chat server, so they survive page reloads and navigation."""
+
+    def __init__(self, executor_factory=None) -> None:
+        self._factory = executor_factory or build_executor
+        self._sessions: dict[str, ChatSession] = {}
+        self._lock = threading.Lock()
+        self.active_id: str | None = None
+
+    def create(self) -> ChatSession:
+        session = ChatSession(id=new_session_id(), executor=self._factory())
+        with self._lock:
+            self._sessions[session.id] = session
+            self.active_id = session.id
+        return session
+
+    def new_chat(self) -> ChatSession:
+        """Open a fresh chat, reusing an existing empty one instead of piling up blank 'New chat' entries."""
+        session = self._latest_empty() or self.create()
+        self.active_id = session.id
+        return session
+
+    def get(self, session_id: str | None) -> ChatSession | None:
+        return self._sessions.get(session_id) if session_id else None
+
+    def current(self, requested_id: str | None = None) -> ChatSession:
+        """The requested session if it exists, else the last active one, else a new one."""
+        session = self.get(requested_id) or self.get(self.active_id)
+        if session is None:
+            session = self._latest_empty() or self.create()
+        self.active_id = session.id
+        return session
+
+    def _latest_empty(self) -> ChatSession | None:
+        return next((s for s in self.list() if not s.messages), None)
+
+    def list(self) -> list[ChatSession]:
+        return sorted(self._sessions.values(), key=lambda s: s.updated_at, reverse=True)
+
+    def record(self, session: ChatSession, prompt: str, reply: dict) -> None:
+        if not session.titled:
+            session.title, session.titled = make_title(prompt), True
+        session.messages += [{"role": "user", "content": prompt}, reply]
+        session.updated_at = time.time()
+
+    def rename(self, session_id: str, title: str) -> None:
+        session = self.get(session_id)
+        if session and title.strip():
+            session.title, session.titled = title.strip()[:60], True
+
+    def delete(self, session_id: str) -> None:
+        with self._lock:
+            self._sessions.pop(session_id, None)
+            if self.active_id == session_id:
+                remaining = self.list()
+                self.active_id = remaining[0].id if remaining else None
+
+
 QUICK_ACTIONS = [
     "Show all pending applications",
     "Give me the dashboard summary",
@@ -176,43 +261,84 @@ QUICK_ACTIONS = [
 ]
 
 
+def _relative(ts: float) -> str:
+    minutes = int((time.time() - ts) // 60)
+    if minutes < 1:
+        return "just now"
+    if minutes < 60:
+        return f"{minutes} min ago"
+    return f"{minutes // 60} h ago"
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
 def run_ui() -> None:
     import streamlit as st
 
     st.set_page_config(page_title="Loan Management Chat", page_icon="🏦", layout="wide")
-    st.title("🏦 Loan Management Assistant")
-    st.caption("Manage loan applications through natural language (powered by an MCP server)")
 
-    if "session_id" not in st.session_state:
-        st.session_state.session_id = new_session_id()
-        st.session_state.messages = []
-        st.session_state.executor = build_executor()
-        st.session_state.pending_input = None
-    executor = st.session_state.executor
+    @st.cache_resource
+    def get_store() -> SessionStore:  # one store per chat server: lives until the project is stopped
+        return SessionStore()
+
+    store = get_store()
+    session = store.current(st.query_params.get("s"))
+    if st.query_params.get("s") != session.id:
+        st.query_params["s"] = session.id
+    st.session_state.setdefault("pending_input", None)
+
+    def queue(text: str) -> None:
+        st.session_state.pending_input = text
+
+    def open_session(session_id: str) -> None:
+        store.active_id = session_id
+        st.query_params["s"] = session_id
+
+    def new_chat() -> None:
+        open_session(store.new_chat().id)
+
+    def delete_chat(session_id: str) -> None:
+        store.delete(session_id)
+        open_session(store.current().id)
+
+    def rename_chat(session_id: str) -> None:
+        store.rename(session_id, st.session_state.get(f"rename_{session_id}", ""))
+
+    with st.sidebar:
+        st.link_button("← Back to LoanDesk", os.getenv("FRONTEND_URL", "http://localhost:3000"), use_container_width=True)
+        st.button("➕ New chat", on_click=new_chat, use_container_width=True, type="secondary")
+        st.subheader("Chats")
+        for item in store.list():
+            st.button(
+                f"💬 {item.title}",
+                key=f"open_{item.id}",
+                on_click=open_session,
+                args=(item.id,),
+                use_container_width=True,
+                type="primary" if item.id == session.id else "tertiary",
+                help=f"Last active {_relative(item.updated_at)} · {_plural(len(item.messages) // 2, 'question')}",
+            )
+        with st.expander("Manage this chat"):
+            st.text_input("Rename", value=session.title, key=f"rename_{session.id}",
+                          on_change=rename_chat, args=(session.id,))
+            st.button("🗑️ Delete chat", on_click=delete_chat, args=(session.id,), use_container_width=True)
+        st.divider()
+        st.subheader("Quick actions")
+        for action in QUICK_ACTIONS:
+            st.button(action, key=f"qa_{action}", on_click=queue, args=(action,), use_container_width=True)
+        st.caption(f"Tools via MCP: {len(MCP_TOOLS)} · Chats are kept until the app is stopped")
+
+    executor = session.executor
+    st.title("🏦 Loan Management Assistant")
+    st.caption(f"**{session.title}** · Manage loan applications through natural language (powered by an MCP server)")
 
     if not executor.online:
         st.warning(f"📴 **Offline mode** ({executor.offline_reason}). Requests are handled by rules and still use "
                    "the MCP tools; status changes ask for confirmation.")
 
-    def queue(text: str) -> None:
-        st.session_state.pending_input = text
-
-    with st.sidebar:
-        st.link_button("← Back to LoanDesk", os.getenv("FRONTEND_URL", "http://localhost:3000"), use_container_width=True)
-        st.header("Session Info")
-        st.code(f"Session: {st.session_state.session_id}")
-        st.caption(f"Tools via MCP: {len(MCP_TOOLS)}")
-        st.divider()
-        st.header("Quick Actions")
-        for action in QUICK_ACTIONS:
-            st.button(action, key=f"qa_{action}", on_click=queue, args=(action,))
-        st.divider()
-        if st.button("New session"):
-            for key in ("session_id", "messages", "executor", "pending_input"):
-                st.session_state.pop(key, None)
-            st.rerun()
-
-    for msg in st.session_state.messages:
+    for msg in session.messages:
         with st.chat_message(msg["role"]):
             if msg.get("mode") == "offline":
                 st.caption("📴 Offline answer")
@@ -227,9 +353,8 @@ def run_ui() -> None:
     st.session_state.pending_input = None
     if prompt:
         with st.spinner("Processing..."):
-            result = process_message(prompt, st.session_state.session_id, executor)
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        st.session_state.messages.append({
+            result = process_message(prompt, session.id, executor)
+        store.record(session, prompt, {
             "role": "assistant",
             "content": result.get("output") or "I couldn't process that request.",
             "tool_calls": [(a.tool, a.tool_input) for a, _ in result.get("intermediate_steps", [])],

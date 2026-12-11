@@ -76,6 +76,9 @@ is summarized. Uses `langchain.agents.create_agent` (`AgentExecutor` no longer e
 `list_applications_by_filter`, `get_dashboard_summary`, `upload_document_metadata`. Run standalone with
 `python -m mcp_server.mcp_app` (stdio) or `MCP_TRANSPORT=http` (port `MCP_PORT`); point the chat at it with
 `MCP_SERVER_URL`. Offline, submissions and status changes require a yes/no confirmation.
+Chats are kept for as long as the chat server runs, so switching to the React UI and back resumes the same
+conversation (the URL carries `?s=<id>`). Each chat is named from its first message, like Copilot Chat; the sidebar
+lists them, with *New chat*, rename and delete. Stopping the project clears them.
 
 **Phase 5.** Calculations (EMI at 12% p.a., DTI, risk score) and decision rules are deterministic; Gemini only writes the
 risk summary and reasoning. APPROVE needs compliance, score ≥ 60 and an affordable EMI; REJECT is for score < 40 or an

@@ -66,6 +66,36 @@ def test_session_id_format():
     assert len(sid) == 8 and sid != new_session_id()
 
 
+@pytest.mark.parametrize("message, title", [
+    ("show all pending applications?", "Show all pending applications"),
+    ("   ", "New chat"),
+    ("Which home loans over fifty lakh are still waiting for a decision",
+     "Which home loans over fifty lakh are…"),
+])
+def test_make_title(message, title):
+    assert chat_interface.make_title(message) == title
+
+
+def test_session_store_resumes_and_names_sessions():
+    store = chat_interface.SessionStore(executor_factory=ChatExecutor)
+    first = store.current()
+    assert store.current() is first                       # returning without an id resumes the active chat
+    assert store.current("unknown") is first              # stale id (e.g. after restart) falls back
+
+    store.record(first, "give me the dashboard summary", {"role": "assistant", "content": "ok"})
+    store.record(first, "now list home loans", {"role": "assistant", "content": "ok"})
+    assert first.title == "Give me the dashboard summary"  # named from the first message only
+
+    second = store.new_chat()
+    assert store.new_chat() is second                     # an empty chat is reused, not duplicated
+    assert store.current() is second and store.current(first.id) is first
+    store.rename(second.id, "  Karan follow-up ")
+    assert second.title == "Karan follow-up"
+
+    store.delete(first.id)
+    assert store.get(first.id) is None and store.current() is second
+
+
 def test_offline_executor_when_no_key(offline_executor):
     assert not offline_executor.online
 
